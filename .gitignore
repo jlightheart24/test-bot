@@ -1,0 +1,23 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Test cache
+.testcache
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Go
+go.sum
+vendor/
+
+# OS
+.DS_Store
