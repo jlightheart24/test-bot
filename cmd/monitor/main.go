@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jlight/test-bot/event"
@@ -12,7 +13,6 @@ import (
 )
 
 const (
-	eventsURL    = "https://www.rooferscoffeeshop.com/events"
 	pollInterval = 15 * time.Minute
 	stateFile    = "seen_events.json"
 )
@@ -24,32 +24,38 @@ func main() {
 		RecipientEmail: requireEnv("NOTIFY_EMAIL"),
 	}
 
-	log.Printf("Starting event monitor for %s (checking every %s)", eventsURL, pollInterval)
+	accessToken := requireEnv("FB_ACCESS_TOKEN")
+	pageIDs := parsePageIDs(requireEnv("FB_PAGE_IDS"))
+
+	log.Printf("Starting event monitor for %d Facebook page(s) (checking every %s)", len(pageIDs), pollInterval)
+	for _, id := range pageIDs {
+		log.Printf("  - page ID: %s", id)
+	}
 
 	// Run immediately on startup, then on a 15-minute ticker.
-	check(cfg)
+	check(cfg, accessToken, pageIDs)
 
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for range ticker.C {
-		check(cfg)
+		check(cfg, accessToken, pageIDs)
 	}
 }
 
-func check(cfg notifier.Config) {
-	log.Printf("Checking for new events...")
+func check(cfg notifier.Config, accessToken string, pageIDs []string) {
+	log.Printf("Checking for new events across %d page(s)...", len(pageIDs))
 
-	events, err := event.Fetch(eventsURL)
+	events, err := event.FetchAll(pageIDs, accessToken)
 	if err != nil {
 		log.Printf("ERROR fetching events: %v", err)
 		return
 	}
-	log.Printf("Found %d event(s) on page", len(events))
+	log.Printf("Found %d total upcoming event(s)", len(events))
 
 	seen := loadSeen()
 	var newEvents []event.Event
 	for _, e := range events {
-		if !seen[e.ID] {
+		if !seen[e.Hash] {
 			newEvents = append(newEvents, e)
 		}
 	}
@@ -70,14 +76,25 @@ func check(cfg notifier.Config) {
 	}
 	log.Printf("Notification sent to %s", cfg.RecipientEmail)
 
-	// Persist all current event IDs as seen
+	// Mark all currently fetched events as seen.
 	for _, e := range events {
-		seen[e.ID] = true
+		seen[e.Hash] = true
 	}
 	saveSeen(seen)
 }
 
-// loadSeen reads previously seen event IDs from disk.
+// parsePageIDs splits a comma-separated list of Facebook Page IDs.
+func parsePageIDs(s string) []string {
+	var ids []string
+	for _, id := range strings.Split(s, ",") {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func loadSeen() map[string]bool {
 	data, err := os.ReadFile(stateFile)
 	if err != nil {
@@ -90,7 +107,6 @@ func loadSeen() map[string]bool {
 	return seen
 }
 
-// saveSeen persists seen event IDs to disk.
 func saveSeen(seen map[string]bool) {
 	data, err := json.MarshalIndent(seen, "", "  ")
 	if err != nil {
